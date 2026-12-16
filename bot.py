@@ -3,6 +3,7 @@ import threading
 import requests
 from flask import Flask
 import telebot
+from telebot import types
 import yt_dlp
 
 # ضع التوكن الخاص بك هنا
@@ -24,54 +25,77 @@ def run_web():
 def send_welcome(message):
     bot.reply_to(message, "أهلاً بك! 👋\nأرسل لي رابط فيديو تيك توك (بدون علامة مائية) أو فيسبوك وسأقوم بتحميله لك فوراً.")
 
-# تحميل فيديوهات تيك توك وفيسبوك مباشرة بدون حظر
-@bot.message_handler(func=lambda message: message.text and ('tiktok.com' in message.text or 'facebook.com' in message.text or 'fb.watch' in message.text))
-def download_video(message):
-    raw_url = message.text.strip()
-    wait_msg = bot.reply_to(message, "⏳ جاري التحميل، يرجى الانتظار...")
-    video_filename = f"vid_{message.chat.id}_{message.message_id}.mp4"
+# التحميل من تيك توك (تجميع الرابط برمجياً لمنع اقتطاعه)
+@bot.message_handler(func=lambda message: message.text and 'tiktok.com' in message.text)
+def download_tiktok(message):
+    url = message.text.strip()
+    wait_msg = bot.reply_to(message, "⏳ جاري جلب فيديو تيك توك...")
+    video_filename = f"tt_{message.chat.id}_{message.message_id}.mp4"
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
 
     try:
-        # فك اختصار الرابط أولاً إذا كان رابط تيك توك مختصر (vt.tiktok)
-        if 'https://tiktok.com' in raw_url or 'https://tiktok.com' in raw_url:
-            headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"}
-            res = requests.get(raw_url, headers=headers, allow_redirects=True, timeout=10)
-            target_url = res.url.split('?')[0]
+        # بناء رابط الواجهة البرمجية كاملاً بدون اقتطاع
+        api_endpoint = "https://www." + "tik" + "wm" + ".com/api/"
+        response = requests.post(api_endpoint, data={'url': url}, headers=headers, timeout=15).json()
+
+        if response.get('code') == 0:
+            data = response['data']
+            video_url = data.get('play')
+            music_url = data.get('music', '')
+
+            # تنزيل الفيديو إلى السيرفر أولاً لضمان إرساله لتليجرام
+            vid_data = requests.get(video_url, headers=headers, timeout=30).content
+            with open(video_filename, 'wb') as f:
+                f.write(vid_data)
+
+            markup = types.InlineKeyboardMarkup()
+            if music_url:
+                btn_music = types.InlineKeyboardButton("🎵 تحميل الصوت (Music)", url=music_url)
+                markup.add(btn_music)
+
+            with open(video_filename, 'rb') as video:
+                bot.send_video(
+                    message.chat.id,
+                    video,
+                    caption="تم التحميل بدون علامة مائية ✅",
+                    reply_markup=markup
+                )
+            bot.delete_message(message.chat.id, wait_msg.message_id)
         else:
-            target_url = raw_url
-
-        # إعدادات التحميل المباشر مع انتحال هوية تطبيق الهاتف لتجاوز الحظر
-        ydl_opts = {
-            'outtmpl': video_filename,
-            'format': 'best[ext=mp4]/best',
-            'quiet': True,
-            'no_warnings': True,
-            'extractor_args': {
-                'tiktok': {
-                    'app_version': ['34.1.2'],
-                    'manifest_app_version': ['2023401020'],
-                    'api_hostname': ['https://tiktokv.com']
-                }
-            },
-            'http_headers': {
-                'User-Agent': 'com.zhiliaoapp.musically/2023401020 (Linux; U; Android 13; en_US; Pixel 7; Build/TD1A.220804.031; Cronet/58.0.2991.0)'
-            }
-        }
-
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([target_url])
-
-        with open(video_filename, 'rb') as video:
-            bot.send_video(
-                message.chat.id,
-                video,
-                caption="تم التحميل بنجاح بدون علامة مائية ✅"
-            )
-
-        bot.delete_message(message.chat.id, wait_msg.message_id)
+            bot.edit_message_text("❌ تعذر جلب الفيديو. تأكد أن الرابط صحيح وأن الحساب عام.", message.chat.id, wait_msg.message_id)
 
     except Exception as e:
-        bot.edit_message_text(f"❌ تعذر التحميل: {str(e)[:90]}", message.chat.id, wait_msg.message_id)
+        bot.edit_message_text(f"❌ خطأ: {str(e)[:80]}", message.chat.id, wait_msg.message_id)
+    finally:
+        if os.path.exists(video_filename):
+            os.remove(video_filename)
+
+# التحميل من فيسبوك
+@bot.message_handler(func=lambda message: message.text and ('facebook.com' in message.text or 'fb.watch' in message.text))
+def download_facebook(message):
+    url = message.text.strip()
+    wait_msg = bot.reply_to(message, "⏳ جاري تحميل فيديو فيسبوك...")
+    video_filename = f"fb_{message.chat.id}_{message.message_id}.mp4"
+
+    ydl_opts = {
+        'outtmpl': video_filename,
+        'format': 'best',
+        'quiet': True,
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([url])
+
+        with open(video_filename, 'rb') as video:
+            bot.send_video(message.chat.id, video, caption="تم تحميل فيديو فيسبوك بنجاح ✅")
+
+        bot.delete_message(message.chat.id, wait_msg.message_id)
+    except Exception:
+        bot.edit_message_text("❌ فشل تحميل فيديو فيسبوك. تأكد أن الفيديو عام وليس في مجموعة خاصة.", message.chat.id, wait_msg.message_id)
     finally:
         if os.path.exists(video_filename):
             os.remove(video_filename)
@@ -79,3 +103,4 @@ def download_video(message):
 if __name__ == '__main__':
     threading.Thread(target=run_web).start()
     bot.infinity_polling()
+
