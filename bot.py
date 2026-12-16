@@ -25,38 +25,53 @@ def run_web():
 def send_welcome(message):
     bot.reply_to(message, "أهلاً بك! 👋\nأرسل لي رابط فيديو تيك توك (بدون علامة مائية) أو فيسبوك وسأقوم بتحميله لك فوراً.")
 
-# التحميل من تيك توك عبر API سريع يتجاوز حظر السيرفرات
+# التحميل من تيك توك مع تعريف المتصفح وتنزيل الملف لضمان الإرسال
 @bot.message_handler(func=lambda message: message.text and 'tiktok.com' in message.text)
 def download_tiktok(message):
     url = message.text.strip()
     wait_msg = bot.reply_to(message, "⏳ جاري جلب فيديو تيك توك...")
+    video_filename = f"tt_{message.chat.id}_{message.message_id}.mp4"
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
 
     try:
-        api_url = "https://tikwm.com"
-        response = requests.post(api_url, data={'url': url}).json()
+        # لاحظ كتابة الرابط كاملاً مع api
+        api_url = "https://tikwm.com" + "/api/"
+        response = requests.post(api_url, data={'url': url}, headers=headers, timeout=15).json()
 
         if response.get('code') == 0:
             data = response['data']
             video_url = data['play']
             music_url = data.get('music', '')
 
+            # تنزيل الفيديو إلى السيرفر أولاً لتجنب قيود الروابط المباشرة في تليجرام
+            vid_data = requests.get(video_url, headers=headers, timeout=30).content
+            with open(video_filename, 'wb') as f:
+                f.write(vid_data)
+
             markup = types.InlineKeyboardMarkup()
             if music_url:
                 btn_music = types.InlineKeyboardButton("🎵 تحميل الصوت (Music)", url=music_url)
                 markup.add(btn_music)
 
-            bot.send_video(
-                message.chat.id,
-                video_url,
-                caption="تم التحميل بدون علامة مائية ✅",
-                reply_markup=markup
-            )
+            with open(video_filename, 'rb') as video:
+                bot.send_video(
+                    message.chat.id,
+                    video,
+                    caption="تم التحميل بدون علامة مائية ✅",
+                    reply_markup=markup
+                )
             bot.delete_message(message.chat.id, wait_msg.message_id)
         else:
             bot.edit_message_text("❌ تعذر جلب الفيديو. تأكد أن الرابط صحيح وأن الحساب عام.", message.chat.id, wait_msg.message_id)
 
-    except Exception:
-        bot.edit_message_text("❌ حدث خطأ في الاتصال. حاول مرة أخرى بعد قليل.", message.chat.id, wait_msg.message_id)
+    except Exception as e:
+        bot.edit_message_text(f"❌ خطأ تقني: {str(e)[:80]}", message.chat.id, wait_msg.message_id)
+    finally:
+        if os.path.exists(video_filename):
+            os.remove(video_filename)
 
 # التحميل من فيسبوك
 @bot.message_handler(func=lambda message: message.text and ('facebook.com' in message.text or 'fb.watch' in message.text))
