@@ -25,50 +25,70 @@ def run_web():
 def send_welcome(message):
     bot.reply_to(message, "أهلاً بك! 👋\nأرسل لي رابط فيديو تيك توك (بدون علامة مائية) أو فيسبوك وسأقوم بتحميله لك فوراً.")
 
-# التحميل من تيك توك مع تعريف المتصفح وتنزيل الملف لضمان الإرسال
 @bot.message_handler(func=lambda message: message.text and 'tiktok.com' in message.text)
 def download_tiktok(message):
-    url = message.text.strip()
-    wait_msg = bot.reply_to(message, "⏳ جاري جلب فيديو تيك توك...")
+    raw_url = message.text.strip()
+    wait_msg = bot.reply_to(message, "⏳ جاري معالجة الرابط وتحميل الفيديو...")
     video_filename = f"tt_{message.chat.id}_{message.message_id}.mp4"
 
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+        "Accept": "application/json, text/plain, */*"
     }
 
     try:
-        # لاحظ كتابة الرابط كاملاً مع api
-        api_url = "https://www.tikwm.com" + "/api/"
-        response = requests.post(api_url, data={'url': url}, headers=headers, timeout=15).json()
+        # 1. فك اختصار الرابط (مثل https://tiktok.com) للحصول على الرابط الأصلي
+        session = requests.Session()
+        res_redirect = session.get(raw_url, headers=headers, allow_redirects=True, timeout=10)
+        full_url = res_redirect.url.split('?')[0]
 
-        if response.get('code') == 0:
-            data = response['data']
-            video_url = data['play']
-            music_url = data.get('music', '')
+        # 2. محاولة التحميل عبر واجهة TikWM باستخدام GET
+        api_1 = "https://tikwm.com" + "/api/"
+        r1 = session.get(api_1, params={'url': full_url, 'hd': 1}, headers=headers, timeout=15)
+        
+        video_url = None
+        music_url = None
 
-            # تنزيل الفيديو إلى السيرفر أولاً لتجنب قيود الروابط المباشرة في تليجرام
-            vid_data = requests.get(video_url, headers=headers, timeout=30).content
-            with open(video_filename, 'wb') as f:
-                f.write(vid_data)
+        if r1.status_code == 200 and r1.text.strip().startswith('{'):
+            data1 = r1.json()
+            if data1.get('code') == 0:
+                video_url = data1['data'].get('hdplay') or data1['data'].get('play')
+                music_url = data1['data'].get('music')
 
-            markup = types.InlineKeyboardMarkup()
-            if music_url:
-                btn_music = types.InlineKeyboardButton("🎵 تحميل الصوت (Music)", url=music_url)
-                markup.add(btn_music)
+        # 3. مصدر احتياطي تلقائي في حال حظر المصدر الأول
+        if not video_url:
+            api_2 = "https://eu.org" + "/api/download"
+            r2 = session.get(api_2, params={'url': full_url}, headers=headers, timeout=15)
+            if r2.status_code == 200 and r2.text.strip().startswith('{'):
+                data2 = r2.json()
+                video_url = data2.get('video', {}).get('noWatermark')
+                music_url = data2.get('music', {}).get('play_url')
 
-            with open(video_filename, 'rb') as video:
-                bot.send_video(
-                    message.chat.id,
-                    video,
-                    caption="تم التحميل بدون علامة مائية ✅",
-                    reply_markup=markup
-                )
-            bot.delete_message(message.chat.id, wait_msg.message_id)
-        else:
-            bot.edit_message_text("❌ تعذر جلب الفيديو. تأكد أن الرابط صحيح وأن الحساب عام.", message.chat.id, wait_msg.message_id)
+        if not video_url:
+            bot.edit_message_text("❌ تعذر استخراج الفيديو من السيرفر حالياً. جرب رابطاً آخر.", message.chat.id, wait_msg.message_id)
+            return
+
+        # تنزيل الفيديو وإرساله لتليجرام
+        vid_data = session.get(video_url, headers=headers, timeout=30).content
+        with open(video_filename, 'wb') as f:
+            f.write(vid_data)
+
+        markup = types.InlineKeyboardMarkup()
+        if music_url:
+            btn_music = types.InlineKeyboardButton("🎵 تحميل الصوت (Music)", url=music_url)
+            markup.add(btn_music)
+
+        with open(video_filename, 'rb') as video:
+            bot.send_video(
+                message.chat.id,
+                video,
+                caption="تم التحميل بدون علامة مائية ✅",
+                reply_markup=markup
+            )
+        bot.delete_message(message.chat.id, wait_msg.message_id)
 
     except Exception as e:
-        bot.edit_message_text(f"❌ خطأ تقني: {str(e)[:80]}", message.chat.id, wait_msg.message_id)
+        bot.edit_message_text(f"❌ خطأ: {str(e)[:80]}", message.chat.id, wait_msg.message_id)
     finally:
         if os.path.exists(video_filename):
             os.remove(video_filename)
