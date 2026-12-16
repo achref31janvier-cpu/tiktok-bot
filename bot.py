@@ -38,7 +38,7 @@ def download_tiktok(message):
 
     try:
         # لاحظ كتابة الرابط كاملاً مع api
-        api_url = "https://tikwm.com" + "/api/"
+        api_url = "https://www.tikwm.com" + "/api/"
         response = requests.post(api_url, data={'url': url}, headers=headers, timeout=15).json()
 
         if response.get('code') == 0:
