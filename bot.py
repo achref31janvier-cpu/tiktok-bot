@@ -7,7 +7,7 @@ from telebot import types
 import yt_dlp
 
 # ضع التوكن الخاص بك هنا
-TOKEN = 'YOUR_BOT_TOKEN'
+TOKEN = '9134616986:AAET80ZJEUmbz0lPcGgI9feAdfEz_A_z_0k'
 bot = telebot.TeleBot(TOKEN)
 
 # خادم ويب لإبقاء البوت مستيقظاً 24 ساعة
